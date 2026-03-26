@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DBMSC | Automation Logs Dashboard</title>
+    <!-- Modern Typography: Inter and Outfit -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- ApexCharts -->
+    <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+    <!-- Styles -->
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="light-theme">
+    <div id="app" class="dashboard-container sidebar-expanded">
+        
+        <!-- Sidebar Navigation -->
+        <aside id="sidebar" class="sidebar">
+            <div class="sidebar-header">
+                <div class="logo-wrapper">
+                    <div class="logo-icon">D</div>
+                    <span class="logo-text">DBMSC</span>
+                </div>
+                <button id="sidebar-toggle" class="sidebar-btn toggle-btn">
+                    <i data-lucide="chevron-left" id="toggle-icon"></i>
+                </button>
+            </div>
+
+            <nav class="sidebar-nav">
+                <button class="nav-item active" data-page="overview">
+                    <i data-lucide="layout-dashboard"></i>
+                    <span class="nav-label">Overview</span>
+                </button>
+                <button class="nav-item" data-page="quotations">
+                    <i data-lucide="file-text"></i>
+                    <span class="nav-label">Quotations</span>
+                </button>
+                <button class="nav-item" data-page="sales">
+                    <i data-lucide="shopping-cart"></i>
+                    <span class="nav-label">Sales Orders</span>
+                </button>
+            </nav>
+
+            <div class="sidebar-footer">
+                <button id="open-filters" class="nav-item filter-btn">
+                    <i data-lucide="filter"></i>
+                    <span class="nav-label">Filters</span>
+                </button>
+            </div>
+        </aside>
+
+        <!-- Main Content Area -->
+        <main class="main-content">
+            <header class="top-bar">
+                <div class="header-left">
+                    <h1 id="page-title">Overview & Performance</h1>
+                </div>
+                <div class="header-right">
+                    <button id="refresh-data" class="action-btn icon-only" title="Refresh Data">
+                        <i data-lucide="rotate-cw"></i>
+                    </button>
+                    <button class="action-btn icon-only">
+                        <i data-lucide="bell"></i>
+                    </button>
+                    <div class="user-profile">
+                        <div class="profile-avatar">S</div>
+                    </div>
+                </div>
+            </header>
+
+            <section id="content-area" class="content-view">
+                <!-- Content will be injected here via JS -->
+                 <div class="welcome-card">
+                    <h2>Loading Dashboard Data...</h2>
+                    <div class="skeleton-glow"></div>
+                 </div>
+            </section>
+        </main>
+
+        <!-- Filter Panel (Right Sidebar/Drawer) -->
+        <div id="filter-panel" class="filter-panel closed">
+            <div class="filter-header">
+                <h3>Dashboard Filters</h3>
+                <button id="close-filters" class="close-btn">
+                    <i data-lucide="x"></i>
+                </button>
+            </div>
+            
+            <div class="filter-body">
+                 <!-- Common Filters for all dashboards -->
+                 <div class="filter-section">
+                    <label>Date Range</label>
+                    <select id="f-date-range">
+                        <option value="all">All Time</option>
+                        <option value="24h">Last 24 Hours</option>
+                        <option value="7d">Last 7 Days</option>
+                        <option value="custom">Custom Range</option>
+                    </select>
+                 </div>
+                 
+                 <div id="custom-date-fields" class="filter-section hidden">
+                    <label>Start Date</label>
+                    <input type="date" id="f-start-date">
+                    <label>End Date</label>
+                    <input type="date" id="f-end-date">
+                 </div>
+
+                 <div class="filter-section">
+                    <label>Sender (Email)</label>
+                    <select id="f-sender">
+                        <option value="">All Senders</option>
+                    </select>
+                 </div>
+
+                 <div class="filter-section">
+                    <label>Status</label>
+                    <div class="toggle-group" id="f-status">
+                        <button class="toggle-btn active" data-val="">All</button>
+                        <button class="toggle-btn" data-val="Submitted">Submitted</button>
+                        <button class="toggle-btn" data-val="Fail">Fail</button>
+                    </div>
+                 </div>
+
+                 <!-- Additional Dynamic Filters based on dashboard -->
+                 <div id="dynamic-filters"></div>
+
+                 <div class="filter-section">
+                    <label>Document Number</label>
+                    <input type="text" id="f-doc-number" placeholder="Enter doc number...">
+                 </div>
+            </div>
+
+            <div class="filter-footer">
+                <button id="reset-filters" class="secondary-btn">Reset</button>
+                <button id="apply-filters" class="primary-btn">Apply Filters</button>
+            </div>
+        </div>
+
+        <!-- Panel Overlay -->
+        <div id="overlay" class="overlay hidden"></div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="/static/app.js"></script>
+    <script>
+        // Initialize Lucide Icons
+        lucide.initIcons();
+    </script>
+</body>
+</html>
