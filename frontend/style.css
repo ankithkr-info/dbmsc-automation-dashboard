@@ -55,7 +55,7 @@ h1, h2, h3, .logo-text {
 }
 
 .sidebar-header {
-    height: 80px;
+    height: 100px;
     padding: 0 24px;
     display: flex;
     align-items: center;
@@ -71,7 +71,7 @@ h1, h2, h3, .logo-text {
 }
 
 .logo-img {
-    height: 60px;
+    height: 80px;
     width: auto;
     object-fit: contain;
 }
