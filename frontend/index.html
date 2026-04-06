@@ -22,12 +22,8 @@
         <aside id="sidebar" class="sidebar">
             <div class="sidebar-header">
                 <div class="logo-wrapper">
-                    <div class="logo-icon">D</div>
-                    <span class="logo-text">DBMSC</span>
+                    <img src="/static/logs/InfosightAI black.png" alt="InfosightAI" class="logo-img">
                 </div>
-                <button id="sidebar-toggle" class="sidebar-btn toggle-btn">
-                    <i data-lucide="chevron-left" id="toggle-icon"></i>
-                </button>
             </div>
 
             <nav class="sidebar-nav">
@@ -48,7 +44,11 @@
             <div class="sidebar-footer">
                 <button id="open-filters" class="nav-item filter-btn">
                     <i data-lucide="filter"></i>
-                    <span class="nav-label">Filters</span>
+                    <span class="nav-label">Dashboard Filters</span>
+                </button>
+                <button id="refresh-data" class="nav-item refresh-btn">
+                    <i data-lucide="rotate-cw"></i>
+                    <span class="nav-label">Refresh Data</span>
                 </button>
             </div>
         </aside>
@@ -60,15 +60,7 @@
                     <h1 id="page-title">Overview & Performance</h1>
                 </div>
                 <div class="header-right">
-                    <button id="refresh-data" class="action-btn icon-only" title="Refresh Data">
-                        <i data-lucide="rotate-cw"></i>
-                    </button>
-                    <button class="action-btn icon-only">
-                        <i data-lucide="bell"></i>
-                    </button>
-                    <div class="user-profile">
-                        <div class="profile-avatar">S</div>
-                    </div>
+                    <img src="/static/logs/dbmsc logo.png" alt="DBMSC" class="header-logo">
                 </div>
             </header>
 
@@ -142,6 +134,24 @@
 
         <!-- Panel Overlay -->
         <div id="overlay" class="overlay hidden"></div>
+
+        <!-- Action Modal -->
+        <div id="action-modal" class="modal hidden">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h3 id="action-modal-title">Action Details</h3>
+                    <button class="close-btn" onclick="document.getElementById('action-modal').classList.add('hidden')">
+                        <i data-lucide="x"></i>
+                    </button>
+                </div>
+                <div class="modal-body" id="action-modal-body">
+                    <!-- Populated via JS -->
+                </div>
+                <div class="modal-footer" id="action-modal-footer" style="padding: 16px 24px; border-top: 1px solid var(--border); font-size: 0.8rem; color: var(--text-muted); text-align: right;">
+                    <!-- Populated via JS -->
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- Scripts -->

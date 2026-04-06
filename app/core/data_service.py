@@ -7,8 +7,9 @@ import os
 from ..utils.helpers import (
     calculate_kpis, get_error_distribution, get_material_frequencies, 
     parse_json_column, get_top_requesters, get_hourly_trends,
-    get_daily_trends, get_total_line_items_count, get_material_match_failure_rate,
-    format_df_for_json, get_processing_heatmap, get_sales_volume_trends
+    get_timeframe_trends, get_total_line_items_count, get_material_match_failure_rate,
+    format_df_for_json, get_processing_heatmap, get_sales_volume_trends,
+    parse_time_taken, combine_date_time
 )
 
 SHAREPOINT_URL = (
@@ -33,6 +34,12 @@ class DataProvider:
 
     def _should_refresh(self):
         return self.cache["merged_df"] is None or (time.time() - self.cache["last_fetch"] > self.cache["ttl"])
+
+    def clear_cache(self):
+        self.cache["last_fetch"] = 0
+        self.cache["merged_df"] = None
+        self.cache["quotation_df"] = None
+        self.cache["sales_df"] = None
 
     def _fetch_raw_data(self):
         if not self._should_refresh():
@@ -62,10 +69,19 @@ class DataProvider:
             sales_df['Type'] = 'Sales'
             
             for df in [quotation_df, sales_df]:
-                if 'Date Received' in df.columns:
-                    df['Date Received'] = pd.to_datetime(df['Date Received'], dayfirst=True, errors='coerce')
-                if 'Date Submitted' in df.columns:
-                    df['Date Submitted'] = pd.to_datetime(df['Date Submitted'], dayfirst=True, errors='coerce')
+                def safe_parse(col_name):
+                    if col_name in df.columns:
+                        def _fix_date(val):
+                            import datetime
+                            if pd.isna(val) or str(val) in ('NaT', 'nan', ''): return pd.NaT
+                            if isinstance(val, (datetime.datetime, datetime.date)):
+                                # Reverses Excel's US-locale silent mapping of DD/MM/YYYY to MM/DD/YYYY
+                                return pd.to_datetime(val.strftime('%m/%d/%Y'), dayfirst=True, errors='coerce')
+                            return pd.to_datetime(val, dayfirst=True, errors='coerce')
+                        df[col_name] = df[col_name].apply(_fix_date)
+                
+                safe_parse('Date Received')
+                safe_parse('Date Submitted')
 
             self.cache["quotation_df"] = quotation_df
             self.cache["sales_df"] = sales_df
@@ -164,36 +180,55 @@ class DataProvider:
         df = self._filter_df(self.cache["merged_df"], filters)
         return get_top_requesters(df)
 
-    def get_overview_trends(self, filters=None):
+    def get_overview_trends(self, filters=None, timeframe="daily"):
         self._fetch_raw_data()
         merged_df = self._filter_df(self.cache["merged_df"], filters)
         quotation_df = self._filter_df(self.cache["quotation_df"], filters)
         sales_df = self._filter_df(self.cache["sales_df"], filters)
         
-        # Group by day and count
-        merged_daily = get_daily_trends(merged_df)
-        quote_daily = get_daily_trends(quotation_df)
-        sales_daily = get_daily_trends(sales_df)
+        # Group by timeframe and count
+        merged_agg = get_timeframe_trends(merged_df, timeframe)
+        quote_agg = get_timeframe_trends(quotation_df, timeframe)
+        sales_agg = get_timeframe_trends(sales_df, timeframe)
         
         # Align all series by the dates present in the merged set
-        dates = sorted(merged_daily.keys())
+        dates = sorted(merged_agg.keys())
         
         return {
             "dates": dates,
-            "total": [merged_daily.get(d, 0) for d in dates],
-            "quotes": [quote_daily.get(d, 0) for d in dates],
-            "sales": [sales_daily.get(d, 0) for d in dates]
+            "total": [merged_agg.get(d, 0) for d in dates],
+            "quotes": [quote_agg.get(d, 0) for d in dates],
+            "sales": [sales_agg.get(d, 0) for d in dates]
         }
 
     def get_overview_recent_executions(self, filters=None):
         self._fetch_raw_data()
         df = self._filter_df(self.cache["merged_df"], filters)
-        recent = df.sort_values("Date Received", ascending=False).head(15)
+        
+        # Coalesce dates for a reliable sort across both types
+        df_sorted = df.copy()
+        date_col = 'Date Received' if 'Date Received' in df_sorted.columns else None
+        alt_date_col = 'Date Submitted' if 'Date Submitted' in df_sorted.columns else None
+        
+        if date_col and alt_date_col:
+            df_sorted['Sort_Date'] = df_sorted[date_col].fillna(df_sorted[alt_date_col])
+        elif date_col:
+            df_sorted['Sort_Date'] = df_sorted[date_col]
+        else:
+            df_sorted['Sort_Date'] = df_sorted.index
+            
+        recent = df_sorted.sort_values("Sort_Date", ascending=False).head(30)
+        
+        # Drop the temporary sort column before returning
+        if 'Sort_Date' in recent.columns:
+            recent = recent.drop(columns=['Sort_Date'])
+            
         return format_df_for_json(recent).to_dict(orient="records")
 
     def get_processing_heatmap_data(self, filters=None):
         self._fetch_raw_data()
-        df = self._filter_df(self.cache["merged_df"], filters)
+        # Per user request, heatmap should only represent the Quotation sheet
+        df = self._filter_df(self.cache["quotation_df"], filters)
         return get_processing_heatmap(df)
 
     # --- Quotation Visuals ---
@@ -224,41 +259,124 @@ class DataProvider:
         df = self._filter_df(self.cache["sales_df"], filters)
         return get_error_distribution(df)
 
+    def _parse_time_taken(self, val):
+        """Parse a Time taken value into seconds using common helper."""
+        return parse_time_taken(val)
+
     def get_sales_scatter_data(self, filters=None):
         self._fetch_raw_data()
         sales_df = self._filter_df(self.cache["sales_df"], filters)
         if sales_df.empty:
-            return {"success": [], "failure": []}
-            
+            return {"success": [], "failure": [], "chart_mode": "timeline", "unit": "s"}
+
         success_list = []
         failure_list = []
+        processing_times = []  # collect all valid times to determine scale
+
+        # Compute processing times from Date Received/Submitted as primary source
+        d_rec, t_rec = 'Date Received', 'Time Received'
+        d_sub, t_sub = 'Date Submitted', 'Time Submitted'
         
-        for i, row in sales_df.iterrows():
-            try:
-                tt = str(row['Time taken'])
-                # Handle cases like "00:01:20" or just seconds
-                if ':' in tt:
-                    parts = tt.split(':')
-                    if len(parts) == 3:
-                        seconds = int(parts[0])*3600 + int(parts[1])*60 + int(parts[2])
-                    elif len(parts) == 2:
-                        seconds = int(parts[0])*60 + int(parts[1])
-                    else:
-                        seconds = float(tt)
-                else:
-                    seconds = float(tt)
-            except:
-                seconds = 0
-                
-            status = str(row['Status']).lower()
-            point = {"x": float(seconds), "y": i} # y is index to show spread
+        if d_rec in sales_df.columns and d_sub in sales_df.columns:
+            start_ts = combine_date_time(sales_df, d_rec, t_rec)
+            end_ts = combine_date_time(sales_df, d_sub, t_sub)
             
-            if 'submitted' in status:
-                success_list.append(point)
-            elif 'fail' in status:
-                failure_list.append(point)
-                
-        return {"success": success_list, "failure": failure_list}
+            deltas = (end_ts - start_ts).dt.total_seconds()
+            
+            for i, (idx, row) in enumerate(sales_df.iterrows()):
+                seconds = deltas.loc[idx]
+                if pd.notna(seconds) and seconds > 0:
+                    has_time_data = True
+                processing_times.append((idx, row, seconds if pd.notna(seconds) and seconds > 0 else None))
+        else:
+            # Fallback to current parse method if columns missing (unlikely but safe)
+            for i, row in sales_df.iterrows():
+                seconds = self._parse_time_taken(row.get('Time taken'))
+                if seconds is not None and seconds > 0:
+                    has_time_data = True
+                processing_times.append((i, row, seconds))
+
+        # Determine the best unit and chart mode
+        valid_secs = [t for (_, _, t) in processing_times if t is not None and t > 0]
+        total_rows = len(processing_times)
+        # Need at least 10% of rows with valid time data for a meaningful scatter
+        min_data_threshold = max(2, int(total_rows * 0.1))
+
+        if has_time_data and len(valid_secs) >= min_data_threshold:
+            max_t = max(valid_secs)
+            min_t = min(valid_secs)
+            # Auto-detect unit: ms if all values < 1s, minutes if max > 300s
+            if max_t < 1:
+                unit = "ms"
+                unit_label = "Milliseconds"
+                scale = 1000
+            elif max_t > 300:
+                unit = "min"
+                unit_label = "Minutes"
+                scale = 1 / 60
+            else:
+                unit = "s"
+                unit_label = "Seconds"
+                scale = 1
+
+            for i, row, seconds in processing_times:
+                status = str(row.get('Status', '')).lower()
+                val = (seconds * scale) if seconds is not None and seconds > 0 else 0
+                doc_num = row.get('Document number') or row.get('Sales Order No.') or 'N/A'
+                point = {
+                    "x": round(val, 2), 
+                    "y": i, 
+                    "exec_id": str(row.get('Execution id', 'N/A')),
+                    "doc_num": str(doc_num)
+                }
+                if 'submitted' in status:
+                    success_list.append(point)
+                elif 'fail' in status:
+                    failure_list.append(point)
+
+            return {
+                "success": success_list,
+                "failure": failure_list,
+                "chart_mode": "processing_time",
+                "unit": unit,
+                "unit_label": unit_label
+            }
+        else:
+            # Fallback: timeline mode - use Date Received as x-axis
+            import random
+            random.seed(42)  # reproducible jitter
+            for i, row, _ in processing_times:
+                status = str(row.get('Status', '')).lower()
+                try:
+                    dr = pd.to_datetime(row.get('Date Received'), dayfirst=True, errors='coerce')
+                    date_str = dr.strftime('%Y-%m-%d %H:%M:%S') if pd.notna(dr) else None
+                except:
+                    date_str = None
+
+                if date_str is None:
+                    continue
+
+                # Use jittered y for visual spread
+                jitter = round(random.uniform(0, 100), 1)
+                doc_num = row.get('Document number') or row.get('Sales Order No.') or 'N/A'
+                point = {
+                    "x": date_str, 
+                    "y": jitter,
+                    "exec_id": str(row.get('Execution id', 'N/A')),
+                    "doc_num": str(doc_num)
+                }
+
+                if 'submitted' in status:
+                    success_list.append(point)
+                elif 'fail' in status:
+                    failure_list.append(point)
+
+            return {
+                "success": success_list,
+                "failure": failure_list,
+                "chart_mode": "timeline",
+                "unit": "date"
+            }
 
     def get_sales_trends(self, filters=None):
         self._fetch_raw_data()

@@ -26,9 +26,9 @@ async def get_overview_requesters(filters: FilterParams = Depends()):
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/trends")
-async def get_overview_trends(filters: FilterParams = Depends()):
+async def get_overview_trends(timeframe: str = "daily", filters: FilterParams = Depends()):
     try:
-        return data_provider.get_overview_trends(filters)
+        return data_provider.get_overview_trends(filters, timeframe)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

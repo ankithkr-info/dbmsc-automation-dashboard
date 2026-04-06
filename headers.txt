@@ -1,2 +1,0 @@
-Quotation: ['Date Received', 'Time Received', 'Date Submitted', 'Time Submitted', 'Time taken', 'Execution id', 'Email from', 'Status', 'Document number', 'Bid/Sale', 'ThreadID', 'Line Items']
-Sales: ['Date Received', 'Time Received', 'Date Submitted', 'Time Submitted', 'Time taken', 'Execution id', 'Email from', 'Status', 'Document number', 'Bid/Sale', 'ThreadID', 'Line Items']

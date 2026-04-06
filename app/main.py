@@ -30,6 +30,12 @@ app.include_router(quotations_router, prefix="/api")
 app.include_router(sales_router, prefix="/api")
 app.include_router(filters_router, prefix="/api")
 
+@app.post("/api/clear-cache")
+async def clear_backend_cache():
+    from .core.data_service import data_provider
+    data_provider.clear_cache()
+    return {"message": "Cache cleared"}
+
 # Mount Static Files (Frontend Directory)
 frontend_path = os.path.join(BASE_DIR, "frontend")
 if os.path.exists(frontend_path):
@@ -44,4 +50,6 @@ async def root():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("app.main:app", host="127.0.0.1", port=8000, reload=True)
+    uvicorn.run("app.main:app", host="127.0.0.1", port=5000, reload=False)
+
+

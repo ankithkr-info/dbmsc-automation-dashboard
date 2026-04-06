@@ -15,8 +15,7 @@
     --sidebar-shadow: 1px 0 10px rgba(0,0,0,0.05);
 
     /* Sidebar Ratios (Fixed width for predictability) */
-    --sidebar-expanded: 260px;
-    --sidebar-collapsed: 80px;
+    --sidebar-expanded: 220px;
     --transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
@@ -42,11 +41,6 @@ h1, h2, h3, .logo-text {
     grid-template-columns: var(--sidebar-expanded) 1fr;
     height: 100vh;
     width: 100vw;
-    transition: var(--transition);
-}
-
-.dashboard-container.sidebar-collapsed {
-    grid-template-columns: var(--sidebar-collapsed) 1fr;
 }
 
 /* Sidebar Styling */
@@ -76,30 +70,18 @@ h1, h2, h3, .logo-text {
     gap: 12px;
 }
 
-.logo-icon {
-    background-color: var(--accent);
-    color: white;
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
-    display: grid;
-    place-items: center;
-    font-weight: 700;
-    font-family: 'Outfit';
+.logo-img {
+    height: 60px;
+    width: auto;
+    object-fit: contain;
 }
 
-.logo-text {
-    font-size: 1.25rem;
-    font-weight: 700;
-    white-space: nowrap;
-    opacity: 1;
-    transition: opacity 0.2s;
+.header-logo {
+    height: 50px;
+    width: auto;
+    object-fit: contain;
 }
 
-.sidebar-collapsed .logo-text {
-    opacity: 0;
-    width: 0;
-}
 
 .toggle-btn {
     background: none;
@@ -170,6 +152,9 @@ h1, h2, h3, .logo-text {
 .sidebar-footer {
     padding: 16px;
     border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
 }
 
 /* Main Content Area */
@@ -248,8 +233,8 @@ h1, h2, h3, .logo-text {
 /* Dashboard Content Layout */
 .kpi-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-    gap: 24px;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 20px;
     margin-bottom: 32px;
 }
 
@@ -303,6 +288,7 @@ h1, h2, h3, .logo-text {
 
 .success-text { color: var(--success); }
 .error-text { color: var(--error); }
+.warning-text { color: #92400E; }
 
 /* Charts Layout */
 .chart-grid {
@@ -413,9 +399,27 @@ tbody tr:hover {
     text-transform: capitalize;
 }
 
-.badge-success { background: #DCFCE7; color: #166534; }
-.badge-fail { background: #FEE2E2; color: #991B1B; }
-.badge-pending { background: #F1F5F9; color: #475569; }
+.badge-success { background: #DCFCE7; color: #166534; } /* PASS */
+.badge-fail { background: #FEE2E2; color: #991B1B; }    /* FAIL */
+.badge-warning { background: #FEF3C7; color: #92400E; } /* PARTIAL */
+
+.status-truncated {
+    display: inline-block;
+    max-width: 250px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: middle;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.status-truncated.expanded {
+    max-width: none;
+    white-space: normal;
+    word-break: break-word;
+    box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+}
 
 .error-msg {
     color: var(--error);
@@ -584,4 +588,56 @@ tbody tr:hover {
 .hidden {
     display: none;
     opacity: 0;
+}
+
+/* Modal styles for Action View */
+.modal {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    background: rgba(15, 23, 42, 0.4);
+    backdrop-filter: blur(4px);
+    z-index: 1100;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 1;
+    transition: opacity 0.3s ease;
+}
+
+.modal.hidden {
+    display: none;
+    opacity: 0;
+}
+
+.modal-content {
+    background: white;
+    width: 90%;
+    max-width: 800px;
+    max-height: 85vh;
+    border-radius: 16px;
+    box-shadow: var(--card-shadow);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.modal-header {
+    padding: 24px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.modal-header h3 {
+    margin: 0;
+    font-size: 1.25rem;
+}
+
+.modal-body {
+    padding: 24px;
+    overflow-y: auto;
 }

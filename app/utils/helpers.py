@@ -3,6 +3,77 @@ import json
 import datetime
 import re
 
+def map_status(val):
+    """Map the raw status to the requested labels: PASS-PARTIAL-FAIL"""
+    s = str(val).strip()
+    if not s: return 'PARTIAL'
+    if s.lower() == 'received': return 'PARTIAL'
+    if s.lower().startswith('submitted') or s.lower() == 'pass':
+        return s.replace('Submitted', 'PASS').replace('submitted', 'PASS') if ':' in s else 'PASS'
+    if s.lower().startswith('fail'):
+        return s.replace('Fail', 'FAIL').replace('fail', 'FAIL') if ':' in s else 'FAIL'
+    return s
+
+def combine_date_time(df, date_col, time_col):
+    """Combine date and time columns into a single datetime series."""
+    if date_col not in df.columns:
+        return pd.Series([pd.NaT] * len(df))
+    
+    # Ensure they are datetime/timedelta or strings that can be converted
+    dates = pd.to_datetime(df[date_col], errors='coerce')
+    
+    if time_col in df.columns:
+        def format_time_str(x):
+            if pd.isna(x) or str(x).strip() in ('nan', 'NaT', ''): return '00:00:00'
+            s = str(x).strip()
+            # Handle excel time objects
+            if hasattr(x, 'strftime') and not isinstance(x, str):
+                return x.strftime('%H:%M:%S')
+            # Handle strings "HH:MM" or "HH:MM:SS"
+            if ':' in s:
+                if s.count(':') == 1: return s + ':00'
+                return s
+            return s + ':00:00'
+            
+        times = pd.to_timedelta(df[time_col].apply(format_time_str), errors='coerce')
+        return dates + times.fillna(pd.Timedelta(seconds=0))
+    
+    return dates
+
+def parse_time_taken(val):
+    """Parse a Time taken value into seconds. Returns None if unparseable."""
+    if pd.isna(val) or str(val).strip() in ('', 'NaT', 'nan', 'None'):
+        return None
+    # Excel sometimes reads time durations as Timestamps anchored at 1899-12-30
+    if isinstance(val, (pd.Timestamp, datetime.datetime)):
+        # Only trust the time portion if the date is the Excel epoch anchor
+        dt = val if isinstance(val, datetime.datetime) else val.to_pydatetime()
+        if dt.year == 1899 and dt.month == 12 and dt.day in (29, 30, 31):
+            # This is an Excel time duration - extract time portion
+            t = dt.time()
+            total = t.hour * 3600 + t.minute * 60 + t.second + t.microsecond / 1e6
+            return total if total > 0 else None
+        # For actual datetimes it's not a duration
+        return None
+    # Timedelta objects
+    if isinstance(val, (pd.Timedelta, datetime.timedelta)):
+        return val.total_seconds()
+    tt = str(val).strip()
+    if not tt:
+        return None
+    try:
+        if ':' in tt:
+            # Try parsing "HH:MM:SS" or "HH:MM:SS.ffffff"
+            parts = tt.split(':')
+            if len(parts) == 3:
+                sec_part = float(parts[2])
+                return int(parts[0]) * 3600 + int(parts[1]) * 60 + sec_part
+            elif len(parts) == 2:
+                return int(parts[0]) * 60 + float(parts[1])
+        return float(tt)
+    except:
+        return None
+
 def format_df_for_json(df):
     """Auxiliary to make dates/times JSON serializable as strings"""
     temp_df = df.copy()
@@ -16,6 +87,10 @@ def format_df_for_json(df):
         # Ensure any remaining timestamps are strings
         elif temp_df[col].apply(lambda x: isinstance(x, (pd.Timestamp, datetime.date))).any():
             temp_df[col] = temp_df[col].apply(lambda x: str(x) if not pd.isna(x) else '').fillna('')
+    
+    # Map status strings to new dashboard standard: PASS-PARTIAL-FAIL
+    if 'Status' in temp_df.columns:
+        temp_df['Status'] = temp_df['Status'].apply(map_status)
     
     # Add Total Quantities specifically for Quotations if Line Items exist
     if 'Line Items' in temp_df.columns:
@@ -45,29 +120,51 @@ def calculate_kpis(df):
             "success_count": 0,
             "fail_count": 0,
             "success_rate": 0,
-            "avg_processing_time_sec": 0
+            "avg_processing_time": 0
         }
     
     total = len(df)
-    success = len(df[df['Status'].astype(str).str.contains('Submitted', case=False, na=False)])
-    fail = len(df[df['Status'].astype(str).str.contains('Fail', case=False, na=False)])
+    # Match both old and new status labels for robustness
+    is_success = df['Status'].astype(str).str.contains('Submitted|PASS', case=False, na=False)
+    success = len(df[is_success])
+    partial_match = df['Status'].astype(str).str.contains('Material lookup incomplete', case=False, na=False)
+    partial = len(df[partial_match])
+    fail = len(df[df['Status'].astype(str).str.contains('Fail|FAIL', case=False, na=False)])
+    unique_users = df['Email from'].nunique() if 'Email from' in df.columns else 0
     
-    # Simple success rate calculation
-    success_rate = (success / total * 100) if total > 0 else 0
+    # Recalculate Success Rate as (Total - Fail) / Total per user request
+    # This means all transactions that haven't failed are counted as success/passed
+    success_rate = ((total - fail) / total * 100) if total > 0 else 0
     
-    # Calculate average time taken
-    avg_time = 0
-    if 'Time taken' in df.columns:
-        times = pd.to_timedelta(df['Time taken'].astype(str), errors='coerce').dropna()
-        if not times.empty:
-            avg_time = times.mean().total_seconds()
+    # Calculate average time taken ONLY for successful transactions
+    avg_time_mins = 0
+    success_df = df[is_success]
+    
+    if not success_df.empty:
+        # Check for required columns
+        d_rec, t_rec = 'Date Received', 'Time Received'
+        d_sub, t_sub = 'Date Submitted', 'Time Submitted'
+        
+        if d_rec in success_df.columns and d_sub in success_df.columns:
+            start_ts = combine_date_time(success_df, d_rec, t_rec)
+            end_ts = combine_date_time(success_df, d_sub, t_sub)
+            
+            # Calculate difference
+            diffs = (end_ts - start_ts).dt.total_seconds().dropna()
+            # Only count positive durations (submitted after received)
+            valid_diffs = diffs[diffs > 0]
+            
+            if not valid_diffs.empty:
+                avg_time_mins = (valid_diffs.mean() / 60)
             
     return {
         "total_requested": total,
-        "success_count": success,
-        "fail_count": fail,
+        "success_count": total - fail,
+        "fail_count": fail - partial, # Show only hard failures
+        "partial_count": partial,     # Show partial match issues separately
+        "unique_users": unique_users,
         "success_rate": round(success_rate, 1),
-        "avg_processing_time_sec": round(avg_time, 1)
+        "avg_processing_time": round(avg_time_mins, 1)
     }
 
 def get_error_distribution(df):
@@ -128,16 +225,41 @@ def get_hourly_trends(df, time_col='Time Received'):
     except Exception:
         return {}
 
-def get_daily_trends(df, date_col='Date Received'):
+def get_timeframe_trends(df, timeframe='daily', date_col='Date Received', time_col='Time Received'):
     if df.empty or date_col not in df.columns: return {}
     
     try:
-        # Ensure date type
-        dates = pd.to_datetime(df[date_col], errors='coerce').dt.date
-        daily = dates.value_counts().sort_index().to_dict()
-        # Convert date objects to strings for JSON
-        return {str(k): int(v) for k, v in daily.items()}
-    except Exception:
+        base_dates = pd.to_datetime(df[date_col], errors='coerce')
+        if time_col in df.columns:
+            def format_time(x):
+                if pd.isna(x) or str(x) in ('nan', 'NaT', ''): return '00:00:00'
+                s = str(x).strip()
+                return s if s.count(':') >= 2 else (s + ':00' if s.count(':') == 1 else s + ':00:00')
+            times = pd.to_timedelta(df[time_col].apply(format_time), errors='coerce')
+            combined = base_dates + times.fillna(pd.Timedelta(seconds=0))
+        else:
+            combined = base_dates
+
+        valid_dates = combined.dropna()
+        if valid_dates.empty: return {}
+
+        if timeframe == 'hourly':
+            series = valid_dates.dt.floor('H')
+        elif timeframe == 'weekly':
+            # Start of the week (Monday)
+            series = valid_dates - pd.to_timedelta(valid_dates.dt.dayofweek, unit='D')
+            series = series.dt.floor('D')
+        elif timeframe == 'monthly':
+            # Start of the month
+            series = valid_dates + pd.offsets.MonthBegin(-1)
+            series = series.dt.floor('D')
+        else: # daily
+            series = valid_dates.dt.floor('D')
+            
+        trend = series.value_counts().sort_index().to_dict()
+        return {str(k): int(v) for k, v in trend.items()}
+    except Exception as e:
+        print("Error grouping trends:", e)
         return {}
 
 def get_total_line_items_count(df):
@@ -157,6 +279,10 @@ def get_material_match_failure_rate(df):
     # Match failure tags: not_all_materials_found, no_materials_matched
     match_fails = len(df[df['Status'].astype(str).str.contains('not_all_materials_found|no_materials_matched', case=False, na=False)])
     
+    # Update to FAIL mapping if status was already changed
+    if match_fails == 0:
+         match_fails = len(df[df['Status'].astype(str).str.contains('FAIL: material_match_failed', case=False, na=False)])
+         
     return round((match_fails / total * 100), 1) if total > 0 else 0
 
 def get_processing_heatmap(df):
@@ -167,63 +293,53 @@ def get_processing_heatmap(df):
     if df.empty:
         return []
     
-    temp_df = df.copy()
+    # Filter for success only as requested for processing calculations
+    success_mask = df['Status'].astype(str).str.contains('Submitted|PASS', case=False, na=False)
+    temp_df = df[success_mask].copy()
     
-    # Ensure processing time is in seconds
-    def to_seconds(val):
-        if pd.isna(val) or val == "": return 0
-        try:
-            # Handle possible datetime.time objects or strings
-            td = pd.to_timedelta(str(val), errors='coerce')
-            return td.total_seconds() if not pd.isna(td) else 0
-        except:
-            return 0
+    if temp_df.empty:
+        return []
 
-    if 'Time taken' in temp_df.columns:
-        temp_df['processing_seconds'] = temp_df['Time taken'].apply(to_seconds)
+    # Calculate difference using combined timestamps
+    d_rec, t_rec = 'Date Received', 'Time Received'
+    d_sub, t_sub = 'Date Submitted', 'Time Submitted'
+    
+    if d_rec in temp_df.columns and d_sub in temp_df.columns:
+        start_ts = combine_date_time(temp_df, d_rec, t_rec)
+        end_ts = combine_date_time(temp_df, d_sub, t_sub)
+        
+        # Result in minutes
+        temp_df['processing_mins'] = (end_ts - start_ts).dt.total_seconds() / 60
+        # Filter out invalid or zero times
+        temp_df = temp_df[temp_df['processing_mins'] > 0]
     else:
         return []
 
     # Get Hour and Day
-    # Try using 'Date Received' first as it usually contains both if parsed correctly
-    # Otherwise fallback to 'Time Received' for hour
-    
-    if 'Date Received' in temp_df.columns:
-        # Ensure it's datetime
-        temp_df['dt'] = pd.to_datetime(temp_df['Date Received'], errors='coerce')
-        temp_df['Day'] = temp_df['dt'].dt.day_name()
-        
-        # Check if we have hour information in 'dt'. If all hours are 0, it's likely just a date.
-        # Use 'Time Received' if available and 'dt' lacks hour info.
-        has_time_in_dt = (temp_df['dt'].dt.hour != 0).any() or (temp_df['dt'].dt.minute != 0).any()
-        
-        if not has_time_in_dt and 'Time Received' in temp_df.columns:
-            temp_df['Hour'] = pd.to_datetime(temp_df['Time Received'].astype(str), errors='coerce').dt.hour
-        else:
-            temp_df['Hour'] = temp_df['dt'].dt.hour
-    else:
-        return []
+    temp_df['Day'] = start_ts.dt.day_name()
+    temp_df['Hour'] = start_ts.dt.hour
 
     # Drop invalid rows
-    temp_df = temp_df.dropna(subset=['Day', 'Hour', 'processing_seconds'])
+    temp_df = temp_df.dropna(subset=['Day', 'Hour', 'processing_mins'])
     
     if temp_df.empty:
         return []
 
     # Group and average
-    grouped = temp_df.groupby(['Day', 'Hour'])['processing_seconds'].mean().reset_index()
+    grouped = temp_df.groupby(['Day', 'Hour'])['processing_mins'].mean().reset_index()
     
     days_order = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
-    hours = [f"{str(h).zfill(2)}:00" for h in range(24)]
+    hours_labels = [f"{str(h).zfill(2)}:00" for h in range(24)]
     
     result = []
     for day in days_order:
         day_data = []
         for h in range(24):
-            val = grouped[(grouped['Day'] == day) & (grouped['Hour'] == h)]['processing_seconds']
+            # Check if this hour has data for this day
+            val_df = grouped[(grouped['Day'] == day) & (grouped['Hour'] == h)]
             day_data.append({
-                "x": hours[h],
-                "y": round(val.iloc[0], 2) if not val.empty else 0
+                "x": hours_labels[h],
+                "y": round(val_df['processing_mins'].iloc[0], 2) if not val_df.empty else 0
             })
         result.append({
             "name": day,
@@ -239,20 +355,26 @@ def get_sales_volume_trends(df):
     if df.empty:
         return {"dates": [], "received": [], "submitted": []}
     
-    # We use 'Date Received' for Received count
+    # We use 'Date Received' for total Received count
     received_daily = pd.to_datetime(df['Date Received'], errors='coerce').dt.date.value_counts().sort_index()
     
-    # We use 'Date Submitted' for Submitted count (only for those who have it)
-    submitted_mask = df['Status'].astype(str).str.contains('Submitted', case=False, na=False)
-    submitted_daily = pd.to_datetime(df.loc[submitted_mask, 'Date Submitted'], errors='coerce').dt.date.value_counts().sort_index()
+    # We use 'Date Submitted' for Submitted/PASS count
+    sub_mask = df['Status'].astype(str).str.contains('Submitted|PASS', case=False, na=False)
+    submitted_daily = pd.to_datetime(df.loc[sub_mask, 'Date Submitted'], errors='coerce').dt.date.value_counts().sort_index()
+
+    # Filter for Failed statuses
+    fail_mask = df['Status'].astype(str).str.contains('Fail|FAIL', case=False, na=False)
+    fail_daily = pd.to_datetime(df.loc[fail_mask, 'Date Received'], errors='coerce').dt.date.value_counts().sort_index()
     
     # Merge on dates
-    all_dates = sorted(list(set(received_daily.index) | set(submitted_daily.index)))
+    all_dates = sorted(list(set(received_daily.index) | set(submitted_daily.index) | set(fail_daily.index)))
     received_vals = [int(received_daily.get(d, 0)) for d in all_dates]
     submitted_vals = [int(submitted_daily.get(d, 0)) for d in all_dates]
+    failed_vals = [int(fail_daily.get(d, 0)) for d in all_dates]
     
     return {
         "dates": [str(d) for d in all_dates],
         "received": received_vals,
-        "submitted": submitted_vals
+        "submitted": submitted_vals,
+        "failed": failed_vals
     }
